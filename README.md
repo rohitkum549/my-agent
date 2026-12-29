@@ -100,3 +100,13 @@ npm run agent -- --allow-bash --max-budget-usd 0.50 --prompt "Write unit tests f
 | `npm test` | Run unit tests via `node:test` and `tsx` |
 | `npm run agent` | Execute the agent directly via `tsx` |
 | `npm run agent:dry-run` | Inspect resolved agent config and auth status without API calls |
+
+## GitHub Actions
+
+This repo includes [`.github/workflows/agent.yml`](.github/workflows/agent.yml):
+
+- **CI (`push` / `pull_request` to `main`)**: runs `typecheck`, `build`, `test`, and `agent:dry-run` (no API key needed).
+- **Manual run (`workflow_dispatch`)**: runs the live Claude Agent with configurable `target`, `prompt`, `mode` (default: `plan`), and `max_budget_usd`.
+
+> **Security:** Store `ANTHROPIC_API_KEY` under **Settings → Secrets and variables → Actions → Repository secrets**. Never store API keys in Actions **Variables** or **GitHub Pages**.
+

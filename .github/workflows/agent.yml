@@ -1,0 +1,112 @@
+name: Agent CI & Manual Run
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Target file for the agent to review"
+        required: false
+        default: "utils.py"
+        type: string
+      prompt:
+        description: "Optional custom prompt (overrides --target default prompt)"
+        required: false
+        default: ""
+        type: string
+      mode:
+        description: "Permission mode"
+        required: false
+        default: "plan"
+        type: choice
+        options:
+          - plan
+          - default
+          - acceptEdits
+          - dontAsk
+      max_budget_usd:
+        description: "Optional USD budget cap (e.g. 0.50)"
+        required: false
+        default: "0.50"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Typecheck, Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Dry-run config check
+        run: npm run agent:dry-run
+
+  run-agent:
+    name: Run Claude Agent
+    if: github.event_name == 'workflow_dispatch'
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify ANTHROPIC_API_KEY secret is configured
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "${ANTHROPIC_API_KEY}" ]; then
+            echo "::error::Missing ANTHROPIC_API_KEY repository secret. Add it under Settings -> Secrets and variables -> Actions -> Repository secrets."
+            exit 1
+          fi
+
+      - name: Execute agent
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_PROMPT: ${{ inputs.prompt }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}
+        run: |
+          ARGS=(--mode "${INPUT_MODE}")
+          if [ -n "${INPUT_PROMPT}" ]; then
+            ARGS+=(--prompt "${INPUT_PROMPT}")
+          elif [ -n "${INPUT_TARGET}" ]; then
+            ARGS+=(--target "${INPUT_TARGET}")
+          fi
+          if [ -n "${INPUT_MAX_BUDGET_USD}" ]; then
+            ARGS+=(--max-budget-usd "${INPUT_MAX_BUDGET_USD}")
+          fi
+          npm run agent -- "${ARGS[@]}"
