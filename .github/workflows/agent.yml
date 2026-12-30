@@ -7,6 +7,14 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      provider:
+        description: "Agent provider to run"
+        required: true
+        default: "gemini"
+        type: choice
+        options:
+          - gemini
+          - claude
       target:
         description: "Target file for the agent to review"
         required: false
@@ -27,8 +35,13 @@ on:
           - default
           - acceptEdits
           - dontAsk
+      model:
+        description: "Optional model override (blank uses provider default)"
+        required: false
+        default: ""
+        type: string
       max_budget_usd:
-        description: "Optional USD budget cap (e.g. 0.50)"
+        description: "Optional USD budget cap (Claude runner only, e.g. 0.50)"
         required: false
         default: "0.50"
         type: string
@@ -62,12 +75,15 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Dry-run config check
+      - name: Claude dry-run config check
         run: npm run agent:dry-run
 
-  run-agent:
+      - name: Gemini dry-run config check
+        run: npm run agent:gemini:dry-run
+
+  run-claude-agent:
     name: Run Claude Agent
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.provider == 'claude'
     needs: ci
     runs-on: ubuntu-latest
     environment: ANTHROPIC_API_KEY
@@ -89,16 +105,17 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           if [ -z "${ANTHROPIC_API_KEY}" ]; then
-            echo "::error::Missing ANTHROPIC_API_KEY secret. Add it to the ANTHROPIC_API_KEY environment (Settings -> Environments) or as a Repository secret (Settings -> Secrets and variables -> Actions)."
+            echo "::error::Missing ANTHROPIC_API_KEY secret. Add it to the ANTHROPIC_API_KEY environment (Settings -> Environments) or as a Repository secret."
             exit 1
           fi
 
-      - name: Execute agent
+      - name: Execute Claude agent
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           INPUT_TARGET: ${{ inputs.target }}
           INPUT_PROMPT: ${{ inputs.prompt }}
           INPUT_MODE: ${{ inputs.mode }}
+          INPUT_MODEL: ${{ inputs.model }}
           INPUT_MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}
         run: |
           ARGS=(--mode "${INPUT_MODE}")
@@ -107,7 +124,57 @@ jobs:
           elif [ -n "${INPUT_TARGET}" ]; then
             ARGS+=(--target "${INPUT_TARGET}")
           fi
+          if [ -n "${INPUT_MODEL}" ]; then
+            ARGS+=(--model "${INPUT_MODEL}")
+          fi
           if [ -n "${INPUT_MAX_BUDGET_USD}" ]; then
             ARGS+=(--max-budget-usd "${INPUT_MAX_BUDGET_USD}")
           fi
           npm run agent -- "${ARGS[@]}"
+
+  run-gemini-agent:
+    name: Run Gemini Agent
+    if: github.event_name == 'workflow_dispatch' && inputs.provider == 'gemini'
+    needs: ci
+    runs-on: ubuntu-latest
+    environment: GEMINI_API_KEY
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify GEMINI_API_KEY secret is configured
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "${GEMINI_API_KEY}" ]; then
+            echo "::error::Missing GEMINI_API_KEY secret. Add it to the GEMINI_API_KEY environment (Settings -> Environments) or as a Repository secret."
+            exit 1
+          fi
+
+      - name: Execute Gemini agent
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_PROMPT: ${{ inputs.prompt }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_MODEL: ${{ inputs.model }}
+        run: |
+          ARGS=(--mode "${INPUT_MODE}")
+          if [ -n "${INPUT_PROMPT}" ]; then
+            ARGS+=(--prompt "${INPUT_PROMPT}")
+          elif [ -n "${INPUT_TARGET}" ]; then
+            ARGS+=(--target "${INPUT_TARGET}")
+          fi
+          if [ -n "${INPUT_MODEL}" ]; then
+            ARGS+=(--model "${INPUT_MODEL}")
+          fi
+          npm run agent:gemini -- "${ARGS[@]}"
